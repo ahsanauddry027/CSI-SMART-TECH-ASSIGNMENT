@@ -27,7 +27,7 @@ test(
     });
     async function launch() {
       child = spawn(process.execPath, ['server/main.js'], {
-        env: { ...process.env, HOST: '127.0.0.1', PORT: '0', DB_PATH: db },
+        env: { ...process.env, HOST: '127.0.0.1', PORT: '0', MQTT_PORT: '0', DB_PATH: db },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -76,6 +76,7 @@ test(
     await launch();
     const s = await call('junctions/A');
     assert.equal(s.mode, 'DEGRADED');
+    assert.equal(s.fault.reset_requested, true, 'reconciliation is armed without an operator');
     assert.equal(s.queues.NORTH, 1);
     assert.equal(s.manual.axis, 'EW');
     assert.equal(s.actual_state, 'NS_GREEN');
@@ -95,6 +96,10 @@ test(
     assert.equal(
       (await call('junctions/A/history?type=PROCESS_RESTARTED'))[0].details.previous_mode,
       'MANUAL',
+    );
+    assert.equal(
+      (await call('junctions/A/history?type=RECOVERY_REQUESTED'))[0].details.requested_by,
+      'RESTART_RECONCILIATION',
     );
   },
 );

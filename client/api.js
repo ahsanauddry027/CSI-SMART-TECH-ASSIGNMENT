@@ -1,26 +1,24 @@
 import { useEffect, useState } from 'react';
 
-export const directions = ['NORTH', 'EAST', 'SOUTH', 'WEST'];
-export const kinds = ['FORKLIFT', 'TRUCK', 'EMPLOYEE_VEHICLE', 'EMERGENCY'];
-export const title = (text) =>
-  text
-    ?.toLowerCase()
-    .replaceAll('_', ' ')
-    .replace(/^./, (c) => c.toUpperCase()) ?? '—';
-export const time = (ms) => new Date(ms).toLocaleTimeString([], { hour12: false });
-export async function api(path, data, signal) {
+/** Calls the REST API. GET without a body, POST with one. Rejects with the server's error text. */
+export async function apiRequest(path, body, signal) {
   const response = await fetch('/api/' + path, {
-    method: data === undefined ? 'GET' : 'POST',
+    method: body === undefined ? 'GET' : 'POST',
     cache: 'no-store',
     signal,
-    headers: data === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: data === undefined ? undefined : JSON.stringify(data),
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Request failed (' + response.status + ').');
   return result;
 }
-export function usePolling(path, refresh, interval = 800) {
+
+/**
+ * Polls `path` every `intervalMs` and immediately whenever `refreshToken` changes. While the
+ * backend is unreachable it keeps the last data for the same path and reports the error.
+ */
+export function usePolling(path, refreshToken, intervalMs = 800) {
   const [result, setResult] = useState({ path, data: null, error: '' });
   useEffect(() => {
     let stopped = false;
@@ -28,17 +26,17 @@ export function usePolling(path, refresh, interval = 800) {
     const abort = new AbortController();
     async function poll() {
       try {
-        const data = await api(path, undefined, abort.signal);
+        const data = await apiRequest(path, undefined, abort.signal);
         if (!stopped) setResult({ path, data, error: '' });
       } catch (error) {
         if (!stopped)
-          setResult((old) => ({
+          setResult((previous) => ({
             path,
-            data: old.path === path ? old.data : null,
+            data: previous.path === path ? previous.data : null,
             error: error.message,
           }));
       } finally {
-        if (!stopped) timer = setTimeout(poll, interval);
+        if (!stopped) timer = setTimeout(poll, intervalMs);
       }
     }
     poll();
@@ -47,17 +45,18 @@ export function usePolling(path, refresh, interval = 800) {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [path, refresh, interval]);
+  }, [path, refreshToken, intervalMs]);
   return result.path === path ? result : { path, data: null, error: '' };
 }
 
-export function arrival(junction_id, direction, vehicle_type) {
-  const uid = () => crypto.randomUUID();
+/** A VEHICLE_ARRIVED event for a new vehicle with fresh event and vehicle IDs. */
+export function newArrival(junctionId, direction, vehicleType) {
+  const uuid = () => crypto.randomUUID();
   return {
-    junction_id,
-    event_id: uid(),
-    vehicle_id: vehicle_type.split('_')[0].slice(0, 3) + '-' + uid(),
-    vehicle_type,
+    junction_id: junctionId,
+    event_id: uuid(),
+    vehicle_id: vehicleType.split('_')[0].slice(0, 3) + '-' + uuid(),
+    vehicle_type: vehicleType,
     direction,
     sequence_no: 1,
     type: 'VEHICLE_ARRIVED',

@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { Store } from '../server/store.js';
-import { httpServer } from '../server/http.js';
+import { InterlockService } from '../server/application/interlock-service.js';
+import { createHttpServer } from '../server/transport/http.js';
 
 const browser = await chromium.launch({
   headless: true,
@@ -13,15 +13,16 @@ const browser = await chromium.launch({
     : { channel: 'chrome' }),
 });
 let clock = Date.now();
-const store = new Store(':memory:', () => clock);
+const service = InterlockService.open({ filename: ':memory:', clock: () => clock });
+const junction = (id) => service.getSnapshot(id);
 const step = (ms) => {
   clock += ms;
-  store.tick();
+  service.runControllerCycle();
 };
-store.boot();
+service.start();
 step(800);
 step(2000);
-const server = httpServer(store);
+const server = createHttpServer(service);
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 try {
@@ -36,7 +37,7 @@ try {
     displayed(
       page
         .locator('.control-body .hint')
-        .filter({ hasText: store.read('A').pending.command_id + ' ·' }),
+        .filter({ hasText: junction('A').pending.command_id + ' ·' }),
     );
   const shot = async (name) => {
     if (!process.env.SCREENSHOT_DIR) return;
@@ -50,7 +51,7 @@ try {
   await displayed(page.getByRole('heading', { name: 'Live intersection' }));
   await button('+ Add vehicle').click();
   await notice('Vehicle arrival');
-  assert.equal(store.read('A').pending.phase, 'NS_GREEN');
+  assert.equal(junction('A').pending.phase, 'NS_GREEN');
   step(800);
   await displayed(page.locator('.phase-strip').getByText('NS green', { exact: true }).nth(1));
   await button('Controller').click();
@@ -61,12 +62,12 @@ try {
   await page.getByLabel('Requested approach').selectOption('EAST');
   await button('Request manual green').click();
   await notice('Manual green request');
-  assert.equal(store.read('A').desired_state, 'NS_YELLOW');
+  assert.equal(junction('A').desired_state, 'NS_YELLOW');
   await button('Controller').click();
   await button('Schedule delayed ACK').click();
   await notice('scheduled');
   step(1500);
-  assert.equal(store.read('A').actual_state, 'NS_YELLOW');
+  assert.equal(junction('A').actual_state, 'NS_YELLOW');
   step(5000);
   await currentCommand();
   await button('Send NACK').click();
@@ -82,20 +83,18 @@ try {
   await button('Send ACK').click();
   await notice('Ack response');
   step(2000);
-  assert.equal(store.read('A').fault, null);
+  assert.equal(junction('A').fault, null);
   await page.getByRole('switch', { name: 'Automatic acknowledgments', checked: false }).click();
   await notice('Simulator updated');
   step(800);
-  assert.equal(store.read('A').actual_state, 'EW_GREEN');
+  assert.equal(junction('A').actual_state, 'EW_GREEN');
   await button('Operator').click();
   await button('Return to automatic').click();
   await notice('Manual lease released');
   await button('Run concurrent stress test').click();
   await notice('duplicate');
   assert.ok(
-    Object.values(store.read('A').vehicles).some(
-      (v) => v.vehicle_type === 'EMERGENCY' && v.present,
-    ),
+    junction('A').vehicles.some((v) => v.vehicle_type === 'EMERGENCY'),
   );
   await page.getByLabel('Filter type').selectOption('DUPLICATE_EVENT');
   await displayed(page.getByRole('button', { name: /Duplicate event/i }));
@@ -115,7 +114,7 @@ try {
     () => document.querySelector('.junction-picker select')?.value === 'B',
   );
   await displayed(page.getByRole('img', { name: /North: requested RED, last confirmed UNKNOWN/ }));
-  assert.equal(store.read('B').id, 'B');
+  assert.equal(junction('B').id, 'B');
   await button('+ New junction').click();
   await page.getByLabel('Junction ID', { exact: true }).fill('B');
   await page.getByLabel('Display name').fill('Repeat');
@@ -143,5 +142,5 @@ try {
   server.close();
   server.closeAllConnections();
   await closed;
-  store.db.close();
+  service.close();
 }

@@ -1,0 +1,9 @@
+{
+  "event_id": "mqtt-agv-7-1",
+  "vehicle_id": "agv-7",
+  "vehicle_type": "FORKLIFT",
+  "direction": "EAST",
+  "sequence_no": 1,
+  "type": "VEHICLE_ARRIVED",
+  "timestamp": "2026-12-07T09:00:00Z"
+}
